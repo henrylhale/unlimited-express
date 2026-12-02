@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unlimited Express</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <section id="mapwrap">
+      <canvas id="map"></canvas>
+      <div id="tooltip" hidden></div>
+      <div id="legend"></div>
+    </section>
+    <aside id="panel">
+      <header id="clockbar">
+        <div><div class="label">City time</div><div id="clock">--:--:--</div></div>
+        <div class="right"><div class="label">Last departure</div><div id="deadline">--:--</div></div>
+      </header>
+      <section id="status" class="card"></section>
+      <section id="strip" class="card"></section>
+      <section id="boards" class="card"></section>
+      <section id="ictable" class="card"></section>
+      <footer id="help">
+        <span><kbd>1</kbd>–<kbd>9</kbd> <kbd>0</kbd> <kbd>Q</kbd>… or click a board row to go to that platform</span>
+        <span><kbd>P</kbd> pause · <kbd>M</kbd> mute · <kbd>R</kbd> restart · <kbd>N</kbd> new run</span>
+      </footer>
+    </aside>
+  </main>
+
+  <div id="overlay" class="overlay"></div>
+
+  <script src="src/city.js"></script>
+  <script src="src/game.js"></script>
+</body>
+</html>
