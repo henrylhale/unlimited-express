@@ -4,6 +4,8 @@ A prototype of a game about quickly reading an unfamiliar subway system of absur
 
 You start somewhere in a big fractal city. The **Intercity**, the last train out, stops at several hub stations, and it leaves each one on time whether or not you're there. You have to get onto one of its platforms before it departs.
 
+![Screenshot](screenshot.png)
+
 This is the first prototype from the design discussion. It covers only the core loop: **a skip-list city, the Intercity target, and doors that reveal countdowns. There are no rule cards yet.** The question it's meant to answer is whether climbing tiers while waiting on information is fun on its own.
 
 ## Play
