@@ -16,7 +16,7 @@ No build step. Open `index.html` in a browser, or serve the folder:
 python3 -m http.server 8000
 ```
 
-Click a board row, or press its key (`1`–`9`, `0`, `Q`…), to walk to that platform. `P` pauses, `M` mutes, `R` restarts this run and `N` starts a new one. Add `?seed=123` to the URL to replay a specific run.
+Click a board row, or press its key (`1`–`9`, `0`, `Q`…), to walk to that platform. Hold `F` to fast-forward 8×. `P` pauses, `M` mutes, `R` restarts this run and `N` starts a new one. Add `?seed=123` to the URL to replay a specific run.
 
 ## What's in the prototype
 
@@ -36,7 +36,7 @@ Click a board row, or press its key (`1`–`9`, `0`, `Q`…), to walk to that pl
 - **The doors are your commitment points.** They stay open for 20 city seconds at each stop, a chime sounds as they open, and a warning chime sounds just before they close. If you do nothing, you stay on.
 - **Mistakes cost time, not the run.** You lose only if the Intercity leaves its last stop without you. Your score is the slack you had when you boarded.
 - **Each run randomizes** your start point, the Intercity's route and its timetable. The timetable is calibrated with an earliest-arrival search (time-dependent Dijkstra over station × depth), so at least one Intercity stop is reachable, with a margin set by the **Slack** setting. The debrief shows the best possible arrival at each stop and draws one optimal route.
-- The **Speed** setting controls how many city seconds pass per real second (default 8×). Faster speeds shorten the door windows, which makes it a second difficulty dial.
+- The **Speed** setting controls how many city seconds pass per real second. The default is 1× (real time), so a run takes about 10–15 minutes and each door window lasts 20 real seconds. Faster speeds shorten the door windows, which makes it a second difficulty dial. Hold `F` to fast-forward through waits.
 
 ## Layout
 

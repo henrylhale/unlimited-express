@@ -11,7 +11,9 @@
   // ---------------------------------------------------------------------------
   // State
   // ---------------------------------------------------------------------------
-  const settings = { timeScale: 8, difficulty: 'normal', muted: false };
+  const settings = { timeScale: 1, difficulty: 'normal', muted: false };
+  const FF = 8;            // hold F to fast-forward
+  let fastForward = false;
   let run = null;      // from S.makeRun
   let now = 0;         // city seconds
   let P = null;        // player state
@@ -141,7 +143,7 @@
           trail.push({ x: P.station.x, y: P.station.y });
           chime([660, 880]);
         }
-        if (!P.warned && ts.doorsLeft < settings.timeScale * 1.0) { P.warned = true; chime([880, 660, 520]); }
+        if (!P.warned && ts.doorsLeft < Math.max(4, effectiveScale() * 1.0)) { P.warned = true; chime([880, 660, 520]); }
       } else {
         P.station = null;
       }
@@ -420,7 +422,7 @@
 
   function renderPanel() {
     if (!run) return;
-    $('clock').textContent = fmtClock(now);
+    $('clock').textContent = fmtClock(now) + (fastForward ? ' ▸▸' : '');
     const last = run.ic.D[run.ic.D.length - 1];
     $('deadline').textContent = fmtDur(Math.max(0, last - now));
     $('deadline').classList.toggle('urgent', last - now < 120);
@@ -561,7 +563,7 @@
         ${['relaxed', 'normal', 'tight'].map((d) => `<option ${settings.difficulty === d ? 'selected' : ''}>${d}</option>`).join('')}
       </select></label>
       <label>Speed <select id="o-speed">
-        ${[4, 6, 8, 12, 16].map((v) => `<option value="${v}" ${settings.timeScale === v ? 'selected' : ''}>${v}× (1s = ${v}s city)</option>`).join('')}
+        ${[0.5, 1, 2, 4, 8].map((v) => `<option value="${v}" ${settings.timeScale === v ? 'selected' : ''}>${v}× (1s = ${v}s city)</option>`).join('')}
       </select></label>
       <label>Seed <input id="o-seed" value="${seed}"></label>
     </div>`;
@@ -622,12 +624,16 @@
   // ---------------------------------------------------------------------------
   // Input
   // ---------------------------------------------------------------------------
+  function effectiveScale() { return settings.timeScale * (fastForward ? FF : 1); }
+  window.addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'f') fastForward = false; });
+  window.addEventListener('blur', () => { fastForward = false; });
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     const k = e.key.toLowerCase();
     if (!run) return;
     if (k === 'p' && !ended) { paused = !paused; return; }
     if (k === 'm') { settings.muted = !settings.muted; return; }
+    if (k === 'f') { fastForward = true; return; }
     if (k === 'r') { newRun(run.seed); return; }
     if (k === 'n') { newRun(randomSeed()); return; }
     const ix = KEYS.indexOf(k);
@@ -645,7 +651,7 @@
   function frame(ts) {
     const dt = Math.min(0.1, (ts - lastFrame) / 1000); lastFrame = ts;
     if (run && !paused && !ended && overlay.hidden) {
-      let rem = dt * settings.timeScale;
+      let rem = dt * effectiveScale();
       while (rem > 0 && !ended) { const h = Math.min(rem, 0.5); now += h; rem -= h; step(); }
     }
     render();
