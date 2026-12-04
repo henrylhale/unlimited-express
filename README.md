@@ -51,6 +51,23 @@ Click a board row, or press its key (`1`–`9`, `0`, `Q`…), to walk to that pl
 - `src/game.js` contains the player state machine, canvas map, panel UI, audio and overlays.
 - `test/city.test.js` has sanity checks and stats for 30 generated runs. Run it with `node test/city.test.js`.
 
+## Map metrics
+
+`node tools/analyze.js` measures a city. Add `--hubs` to sample only hub-to-hub trips, or `--json` for raw output.
+
+- **Structure:**
+  - transfer share
+  - hub-graph degree
+  - how often you pass a transfer opportunity
+  - how much lines differ from each other
+- **Decisions:**
+  - *value of information*: how much faster a player who sees every board does than the best fixed plan from the map alone
+  - the number of distinct near-optimal routes between two places
+  - the spread of their variances (σ ratio)
+  - the regret of a naive greedy strategy
+
+The aim is a city where several routes between hubs have similar mean times but very different variance, so that reading the boards pays off.
+
 ## Next experiments
 
 - **Rule deck.** Draw rules per run from categories that each touch a different part of the system, so they combine instead of contradicting:
