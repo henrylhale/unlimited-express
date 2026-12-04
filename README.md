@@ -16,7 +16,14 @@ No build step. Open `index.html` in a browser, or serve the folder:
 python3 -m http.server 8000
 ```
 
-Click a board row, or press its key (`1`–`9`, `0`, `Q`…), to walk to that platform. Hold `F` to fast-forward 8×. `P` pauses, `M` mutes, `R` restarts this run and `N` starts a new one. Add `?seed=123` to the URL to replay a specific run.
+Click a board row, or press its key (`1`–`9`, `0`, `Q`…), to walk to that platform. Hold `F` to fast-forward 8×. `P` pauses and opens the menu, `M` mutes, `R` restarts this run and `N` starts a new one. Add `?seed=123` to the URL to replay a specific run.
+
+**On a phone:** the map stays pinned at the top and the panel scrolls underneath it.
+- Tap a board row to change platforms.
+- ▸▸ fast-forwards until the next event, such as doors opening or a train arriving.
+- ❚❚ opens the menu.
+- Drag to pan the map, pinch to zoom, and tap a station to inspect it. ⌖ follows you, and ⤢ shows the whole city.
+- **Add to Home Screen** to play full-screen. It also works offline once it has loaded.
 
 ## What's in the prototype
 

@@ -14,20 +14,18 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); }
-#app { display: flex; height: 100vh; }
+body { overflow: hidden; touch-action: manipulation; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+#app { display: flex; height: 100vh; height: 100dvh; }
 #mapwrap { position: relative; flex: 1; min-width: 0; }
-#map { display: block; width: 100%; height: 100%; }
+#map { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#map:active { cursor: grabbing; }
 #panel {
   width: 430px; flex: none; background: var(--panel); border-left: 1px solid var(--line);
   display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto;
 }
-@media (max-width: 900px) {
-  #app { flex-direction: column; height: auto; }
-  #mapwrap { height: 100vw; max-height: 70vh; }
-  #panel { width: 100%; border-left: 0; }
-}
 
-#clockbar { display: flex; justify-content: space-between; align-items: end; }
+#clockbar { display: flex; justify-content: space-between; align-items: end; gap: 10px; }
+#clockbar > div:first-child { margin-right: auto; }
 #clockbar .right { text-align: right; }
 .label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
 #clock, #deadline { font-family: var(--mono); font-size: 28px; color: var(--amber); }
@@ -85,11 +83,11 @@ kbd { font: 11px var(--mono); border: 1px solid #39414f; border-radius: 3px; pad
 
 #tooltip {
   position: absolute; pointer-events: none; background: rgba(17, 21, 29, .95); border: 1px solid var(--line);
-  border-radius: 6px; padding: 6px 8px; font-size: 12px; max-width: 260px; z-index: 5;
+  border-radius: 6px; padding: 6px 8px; font-size: 12px; max-width: 260px; z-index: 6;
 }
 #tooltip .nm { font-weight: 600; margin-bottom: 3px; }
 #legend {
-  position: absolute; left: 10px; bottom: 10px; background: rgba(17, 21, 29, .85); border: 1px solid var(--line);
+  position: absolute; left: 10px; bottom: 10px; pointer-events: none; background: rgba(17, 21, 29, .85); border: 1px solid var(--line);
   border-radius: 6px; padding: 6px 9px; font-size: 11.5px; display: flex; flex-direction: column; gap: 2px;
 }
 #legend .row { display: flex; align-items: center; gap: 6px; }
@@ -121,3 +119,56 @@ kbd { font: 11px var(--mono); border: 1px solid #39414f; border-radius: 3px; pad
 .debrief td, .debrief th { padding: 4px 6px; border-top: 1px solid var(--line); }
 .debrief td.m { font-family: var(--mono); }
 .good { color: var(--good); } .bad { color: var(--bad); }
+
+/* buttons */
+#controls { display: flex; gap: 6px; }
+#controls button, #mapctl button {
+  background: #1d2431; color: var(--text); border: 1px solid #323b4b; border-radius: 8px;
+  font: 600 15px var(--sans); min-width: 44px; height: 40px; padding: 0 10px; cursor: pointer;
+}
+#controls button.on, #mapctl button.on { background: var(--gold); color: #1a1405; border-color: var(--gold); }
+#mapctl { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 5px; z-index: 4; }
+#mapctl button { width: 36px; min-width: 36px; height: 36px; padding: 0; font-size: 17px; background: rgba(29, 36, 49, .85); }
+.btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
+.board tr.pressed td { background: #2a3550; }
+.board td.times { line-height: 1.35; }
+.touch-only { display: none; }
+.dialog input[type=checkbox] { width: auto; }
+
+/* legend: always on for wide screens, toggled on phones */
+#legend.show { display: flex; }
+
+/* phones and narrow windows: map pinned on top, panel scrolls below */
+@media (max-width: 759px) {
+  #app { flex-direction: column; }
+  #mapwrap { flex: none; height: 44dvh; height: 44vh; height: 44dvh; border-bottom: 1px solid var(--line); }
+  #panel {
+    width: 100%; flex: 1; min-height: 0; border-left: 0; padding: 0 10px calc(14px + env(safe-area-inset-bottom));
+    gap: 8px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  }
+  #clockbar {
+    position: sticky; top: 0; z-index: 3; background: var(--panel); padding: 8px 0 6px;
+    border-bottom: 1px solid var(--line); margin: 0 -10px; padding-left: 10px; padding-right: 10px;
+  }
+  #clock, #deadline { font-size: 21px; }
+  .label { font-size: 10px; }
+  #legend { display: none; font-size: 10.5px; }
+  #legend.show { display: flex; }
+  #help { display: none; }
+  .card { padding: 8px 10px; }
+  #status .big { font-size: 15px; }
+  .board { font-size: 13px; }
+  .board td { padding: 9px 3px; }
+  .board .key { display: none; }
+  .board .dir { font-size: 11px; }
+  .dialog { padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); max-height: 88dvh; }
+  .dialog h1 { font-size: 22px; }
+  .dialog p, .dialog li { font-size: 13.5px; }
+  .dialog select, .dialog input { font-size: 16px; } /* stops iOS zooming on focus */
+  .debrief { font-size: 12px; }
+  #mapwrap { padding-top: env(safe-area-inset-top); }
+}
+@media (pointer: coarse) {
+  .touch-only { display: block; }
+  .board .key { display: none; }
+}

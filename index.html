@@ -2,9 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Unlimited Express">
   <title>Unlimited Express</title>
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <main id="app">
@@ -12,26 +20,38 @@
       <canvas id="map"></canvas>
       <div id="tooltip" hidden></div>
       <div id="legend"></div>
+      <div id="mapctl">
+        <button id="b-follow" title="Follow me">⌖</button>
+        <button id="b-zin" title="Zoom in">+</button>
+        <button id="b-zout" title="Zoom out">−</button>
+        <button id="b-fit" title="Whole city">⤢</button>
+        <button id="b-legend" title="Legend">?</button>
+      </div>
     </section>
     <aside id="panel">
       <header id="clockbar">
         <div><div class="label">City time</div><div id="clock">--:--:--</div></div>
         <div class="right"><div class="label">Last departure</div><div id="deadline">--:--</div></div>
+        <div id="controls">
+          <button id="b-ff" title="Fast-forward until something happens (or hold F)">▸▸</button>
+          <button id="b-pause" title="Pause / menu (P)">❚❚</button>
+        </div>
       </header>
       <section id="status" class="card"></section>
-      <section id="strip" class="card"></section>
       <section id="boards" class="card"></section>
+      <section id="strip" class="card"></section>
       <section id="ictable" class="card"></section>
       <footer id="help">
         <span><kbd>1</kbd>–<kbd>9</kbd> <kbd>0</kbd> <kbd>Q</kbd>… or click a board row to go to that platform</span>
-        <span><kbd>F</kbd> hold to fast-forward 8× · <kbd>P</kbd> pause · <kbd>M</kbd> mute · <kbd>R</kbd> restart · <kbd>N</kbd> new run</span>
+        <span><kbd>F</kbd> hold to fast-forward · <kbd>P</kbd> pause · <kbd>M</kbd> mute · <kbd>R</kbd> restart · <kbd>N</kbd> new run</span>
+        <span>Map: drag to pan, scroll to zoom</span>
       </footer>
     </aside>
   </main>
 
   <div id="overlay" class="overlay"></div>
 
-  <script src="src/city.js?v=3"></script>
-  <script src="src/game.js?v=3"></script>
+  <script src="src/city.js?v=5"></script>
+  <script src="src/game.js?v=5"></script>
 </body>
 </html>
