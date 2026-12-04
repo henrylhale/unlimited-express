@@ -51,9 +51,23 @@ Click a board row, or press its key (`1`–`9`, `0`, `Q`…), to walk to that pl
 - `src/game.js` contains the player state machine, canvas map, panel UI, audio and overlays.
 - `test/city.test.js` has sanity checks and stats for 30 generated runs. Run it with `node test/city.test.js`.
 
+## The hub city (default)
+
+The original skip-list lattice is still available at `?city=grid`. The default city is now generated from a hub graph (`src/hubcity.js`):
+
+1. Scatter 28 hubs irregularly and connect them with a pruned Gabriel graph (average degree about 4).
+2. Mark 11 of them as major hubs. Express tunnels run straight between major hubs and pass under everything else.
+3. Build lines as paths that prefer to go straight through hubs. Each tier is a corridor archetype:
+   - **Local**: every 2 min, slow, meanders through small stations. Low variance.
+   - **Metro**: every 5 min, few stops between hubs. Branched lines alternate trains between branches, so each branch gets a train every 10 min, and the board tells you which one is next.
+   - **Express**: every 10 min, fast, major hubs only. High variance.
+4. Transfers happen only at hubs. Lines that cross anywhere else don't connect.
+
+`node tools/sweep.js` and `node tools/sweep2.js` sweep tier and topology parameters against the metrics below.
+
 ## Map metrics
 
-`node tools/analyze.js` measures a city. Add `--hubs` to sample only hub-to-hub trips, or `--json` for raw output.
+`node tools/analyze.js` measures a city. Add `--grid` for the lattice, `--hubs` or `--majors` to choose trip endpoints, or `--json` for raw output.
 
 - **Structure:**
   - transfer share
@@ -64,7 +78,7 @@ Click a board row, or press its key (`1`–`9`, `0`, `Q`…), to walk to that pl
   - *value of information*: how much faster a player who sees every board does than the best fixed plan from the map alone
   - the number of distinct near-optimal routes between two places
   - the spread of their variances (σ ratio)
-  - the regret of a naive greedy strategy
+  - the regret of a map-only plan, which knows every line and headway but never reads a board
 
 The aim is a city where several routes between hubs have similar mean times but very different variance, so that reading the boards pays off.
 

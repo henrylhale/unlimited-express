@@ -3,7 +3,7 @@
 //   1. structure: how often you get a transfer opportunity, the shape of the hub graph, irregularity
 //   2. decisions: do routes between places differ in a way that makes reading the system matter?
 //
-// Usage: node tools/analyze.js [--origins 16] [--targets 6] [--times 24] [--seed 1] [--json]
+// Usage: node tools/analyze.js [--grid] [--city SEED] [--hubs] [--origins 16] [--targets 6] [--times 24] [--seed 1] [--json]
 //
 // Everything is schedule-based: the only uncertainty is *when* you show up (start time is sampled
 // uniformly over an hour), so variance below = variance over unknown train phases, which is exactly
@@ -11,6 +11,7 @@
 
 'use strict';
 const S = require('../src/city.js');
+const { buildHubCity } = require('../src/hubcity.js');
 
 // ---------------------------------------------------------------------------
 // small stats helpers
@@ -32,7 +33,8 @@ function kOf(station, line) {
 // ---------------------------------------------------------------------------
 function structure(city) {
   const N = city.stations.length;
-  const transfer = city.stations.filter((s) => s.lines.length >= 2);
+  const services = (s) => new Set(s.lines.map((e) => e.line.group || e.line.id)).size;
+  const transfer = city.stations.filter((s) => services(s) >= 2);
 
   // Along each line: distance (units, ride seconds) between consecutive transfer opportunities.
   const gapUnits = [], gapSecs = [], stopsBetween = [];
@@ -41,11 +43,11 @@ function structure(city) {
   for (const line of city.lines) {
     let prev = -1;
     line.stops.forEach((s, k) => {
-      if (s.lines.length < 2) return;
+      if (services(s) < 2) return;
       if (prev >= 0) {
         const a = line.stops[prev];
         gapUnits.push(dist(a, s));
-        gapSecs.push((k - prev) * line.cycle);
+        gapSecs.push(line.offs[0][k] - line.offs[0][prev]);
         stopsBetween.push(k - prev - 1);
         nbrs.get(a).add(s); nbrs.get(s).add(a);
       }
@@ -64,7 +66,7 @@ function structure(city) {
   });
 
   // Irregularity: how much do lines differ from each other, within a tier and overall?
-  const speed = city.lines.map((l) => (l.stops.length - 1) * l.cycle / Math.max(1, dist(l.stops[0], l.stops[l.stops.length - 1])));
+  const speed = city.lines.map((l) => l.offs[0][l.stops.length - 1] / Math.max(1, l.seg.reduce((a, b) => a + b, 0) / l.pace));
   const headway = city.lines.map((l) => l.headway);
   const spacing = city.lines.map((l) => dist(l.stops[0], l.stops[l.stops.length - 1]) / (l.stops.length - 1));
 
@@ -72,7 +74,7 @@ function structure(city) {
     stations: N,
     lines: city.lines.length,
     transferShare: transfer.length / N,
-    linesPerTransfer: mean(transfer.map((s) => s.lines.length)),
+    linesPerTransfer: mean(transfer.map(services)),
     stationDegreeMean: mean(sdeg),
     hubGraph: { nodes: transfer.length, degreeMean: mean(degs), degreeMax: Math.max(...degs), degreeHist: degHist },
     transferGap: { unitsMedian: median(gapUnits), secsMedian: median(gapSecs), stopsBetweenMedian: median(stopsBetween) },
@@ -97,33 +99,37 @@ function evalRoute(legs, t0) {
   return t - t0;
 }
 
-// Naive map-reader: at each station take the highest-tier train that gets you closer (straight
-// line) to the target, ride it to its stop nearest the target, repeat. Uses the map, never a board.
-function greedy(city, origin, target, t0) {
-  let s = origin, t = t0, d = 0;
-  for (let hop = 0; hop < 40; hop++) {
-    if (s === target) return t - t0;
-    const here = dist(s, target);
-    let best = null;
+// Map-only planner: knows the whole map and every headway but never reads a board, so it
+// assumes an average wait of headway/2 everywhere. Returns its plan as a list of legs.
+function mapPlan(city, origin, target) {
+  const D = 6, N = city.stations.length;
+  const best = new Float64Array(N * D).fill(Infinity), parent = new Array(N * D);
+  const heap = [[0, origin.idx * D]];
+  best[origin.idx * D] = 0;
+  while (heap.length) {
+    heap.sort((a, b) => b[0] - a[0]);
+    const [t, id] = heap.pop();
+    if (t > best[id]) continue;
+    const s = city.stations[(id / D) | 0], d = id % D;
+    if (s === target) {
+      const legs = []; let x = id;
+      while (parent[x]) { const p = parent[x]; legs.push({ line: p.line, dir: p.dir, from: S.stopAtTravel(p.line, p.dir, p.i), to: S.stopAtTravel(p.line, p.dir, p.i2) }); x = p.from; }
+      return legs.reverse();
+    }
     for (const { line, k } of s.lines) {
       for (let dir = 0; dir < 2; dir++) {
         const i = S.travelIdx(line, dir, k), n = line.stops.length;
-        let bi = -1, bd = here - 1e-9;
+        if (i >= n - 1) continue;
+        const board = t + S.walkTime(d, line.tier) + line.headway / 2 + S.DWELL;
         for (let i2 = i + 1; i2 < n; i2++) {
-          const dd = dist(S.stopAtTravel(line, dir, i2), target);
-          if (dd < bd) { bd = dd; bi = i2; }
+          const a = board + line.offs[dir][i2] - line.offs[dir][i] - S.DWELL;
+          const id2 = S.stopAtTravel(line, dir, i2).idx * D + line.tier;
+          if (a < best[id2]) { best[id2] = a; parent[id2] = { from: id, line, dir, i, i2 }; heap.push([a, id2]); }
         }
-        if (bi < 0) continue;
-        if (!best || line.tier > best.line.tier || (line.tier === best.line.tier && bd < best.bd)) best = { line, dir, i, bi, bd };
       }
     }
-    if (!best) return Infinity;
-    const nt = S.nextTrain(best.line, best.dir, best.i, t + S.walkTime(d, best.line.tier));
-    t = S.trainArr(best.line, best.dir, nt.j, best.bi);
-    d = best.line.tier;
-    s = S.stopAtTravel(best.line, best.dir, best.bi);
   }
-  return Infinity;
+  return null;
 }
 
 function routeKey(legs) { return legs.map((L) => `${L.line.id}:${L.dir}:${L.from.idx}>${L.to.idx}`).join('|'); }
@@ -134,19 +140,20 @@ function decisions(city, opts) {
   const pick = (arr) => arr[Math.floor(rng() * arr.length)];
   const hubs = city.stations.some((s) => s.hub) ? city.stations.filter((s) => s.hub)
     : [...city.stations].sort((a, b) => b.lines.length - a.lines.length).slice(0, Math.max(8, Math.round(city.stations.length * 0.03)));
-  const span = Math.max(...city.stations.map((s) => Math.max(s.x, s.y)));
+  const B = city.bounds, span = Math.max(B.maxX - B.minX, B.maxY - B.minY);
   const minSep = span * 0.25;
 
   const pairs = [];
   for (let o = 0; o < opts.origins; o++) {
-    const origin = opts.hubToHub ? pick(hubs) : pick(city.stations);
+    const ends = opts.majors ? city.icCandidates : hubs;
+    const origin = opts.majors ? pick(ends) : opts.hubToHub ? pick(hubs) : pick(city.stations);
     const targets = [];
     for (let tries = 0; targets.length < opts.targets && tries < 200; tries++) {
-      const h = pick(hubs);
+      const h = pick(opts.majors ? ends : hubs);
       if (h !== origin && !targets.includes(h) && dist(origin, h) >= minSep) targets.push(h);
     }
     const times = Array.from({ length: opts.times }, () => opts.t0 + rng() * opts.window);
-    const per = targets.map(() => ({ opt: [], greedy: [], routes: new Map() }));
+    const per = targets.map((tg) => ({ opt: [], routes: new Map(), plan: mapPlan(city, origin, tg) }));
     for (const t of times) {
       const r = S.route(city, origin, 0, t);
       targets.forEach((tg, ti) => {
@@ -154,7 +161,6 @@ function decisions(city, opts) {
         for (let dd = 0; dd < 6; dd++) { const id = tg.idx * 6 + dd; if (r.best[id] < bt) { bt = r.best[id]; bn = id; } }
         const legs = S.pathTo(city, r, bn);
         per[ti].opt.push(bt - t);
-        per[ti].greedy.push(greedy(city, origin, tg, t));
         const key = routeKey(legs);
         if (!per[ti].routes.has(key)) per[ti].routes.set(key, legs);
       });
@@ -176,15 +182,16 @@ function decisions(city, opts) {
         if (distinct.every((q) => ![...transferPoints(q.legs)].some((x) => tp.has(x)))) distinct.push(r);
       }
       const sds = distinct.map((r) => Math.max(r.sd, 1));
-      const g = P.greedy.filter(Number.isFinite);
+      const g = P.plan ? times.map((t) => evalRoute(P.plan, t)) : [];
       pairs.push({
         origin: origin.name, target: tg.name,
         adaptive, bestFixedMean: bestFixed.mean, bestFixedSd: bestFixed.sd,
         voi: (bestFixed.mean - adaptive) / adaptive,
         candidates: routes.length, near: near.length, distinct: distinct.length,
         sdRatio: Math.max(...sds) / Math.min(...sds),
-        greedyRegret: g.length ? (mean(g) - adaptive) / adaptive : Infinity,
-        greedyFail: P.greedy.length - g.length,
+        planRegret: g.length ? (mean(g) - adaptive) / adaptive : Infinity,
+        planSd: g.length ? sd(g) : NaN,
+        routes: routes.slice(0, 4).map((r) => ({ mean: r.mean, sd: r.sd, via: r.legs.map((L) => L.line.name).join('>') })),
         transfersBest: bestFixed.transfers,
       });
     });
@@ -197,8 +204,7 @@ function decisions(city, opts) {
     voi: q('voi'),
     distinctNearOptimal: q('distinct'),
     sdRatioAmongDistinct: q('sdRatio'),
-    greedyRegret: q('greedyRegret'),
-    greedyFailures: pairs.reduce((s, p) => s + p.greedyFail, 0),
+    planRegret: q('planRegret'),
     transfersOnBestRoute: q('transfersBest'),
     tripMinutes: { median: median(col('adaptive')) / 60 },
     detail: pairs,
@@ -232,23 +238,24 @@ function printReport(res, label) {
   L.push(`DECISIONS  (${d.pairs} origin→hub pairs × ${res.opts.times} start times over ${res.opts.window / 60} min; median trip ${fmt(d.tripMinutes.median, 1)} min)`);
   const row = (name, q, f, note) => L.push(`  ${name.padEnd(30)} p10 ${f(q.p10).padStart(7)}  median ${f(q.median).padStart(7)}  p90 ${f(q.p90).padStart(7)}   ${note}`);
   row('value of information', d.voi, pctStr, 'adaptive (sees every board) vs best fixed plan');
-  row('greedy regret', d.greedyRegret, pctStr, 'naive "highest tier that gets closer" vs optimal');
+  row('map-only plan regret', d.planRegret, pctStr, 'plan from map + average waits, never reads a board, vs adaptive');
   row('distinct near-optimal routes', d.distinctNearOptimal, (x) => fmt(x, 0), `within ${res.opts.nearTol * 100}% of best mean, no shared transfer point`);
   row('σ ratio among those routes', d.sdRatioAmongDistinct, (x) => fmt(x, 1), 'max σ / min σ (1 = all equally risky)');
   row('transfers on best fixed route', d.transfersOnBestRoute, (x) => fmt(x, 0), '');
-  if (d.greedyFailures) L.push(`  greedy got stuck ${d.greedyFailures} times`);
   return L.join('\n');
 }
 
-module.exports = { analyze, printReport, structure, greedy, evalRoute };
+module.exports = { analyze, printReport, structure, mapPlan, evalRoute };
 
 if (require.main === module) {
   const args = process.argv.slice(2);
   const get = (k, dflt) => { const i = args.indexOf('--' + k); return i >= 0 ? Number(args[i + 1]) : dflt; };
-  const opts = { origins: get('origins', 16), targets: get('targets', 6), times: get('times', 24), seed: get('seed', 1), hubToHub: args.includes('--hubs') };
-  const city = S.buildCity(1);
+  const opts = { origins: get('origins', 16), targets: get('targets', 6), times: get('times', 24), seed: get('seed', 1), hubToHub: args.includes('--hubs'), majors: args.includes('--majors') };
+  const kind = args.includes('--grid') ? 'grid' : 'hub';
+  const cseed = get('city', kind === 'grid' ? 1 : 7);
+  const city = kind === 'grid' ? S.buildCity(cseed) : buildHubCity(cseed);
   const t = Date.now();
   const res = analyze(city, opts);
   if (args.includes('--json')) console.log(JSON.stringify({ ...res, decisions: { ...res.decisions } }, (k, v) => (v instanceof Set ? [...v] : v), 2));
-  else console.log(printReport(res, `grid skip-list city (seed 1)${opts.hubToHub ? ', hub→hub' : ''}`) + `\n\n(${((Date.now() - t) / 1000).toFixed(1)}s)`);
+  else console.log(printReport(res, `${kind} city (seed ${cseed})${opts.hubToHub ? ', hub→hub' : ''}`) + `\n\n(${((Date.now() - t) / 1000).toFixed(1)}s)`);
 }

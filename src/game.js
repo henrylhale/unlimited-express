@@ -2,11 +2,14 @@
 (function () {
   'use strict';
   const S = window.Subway;
-  const { TIERS, TIER_IDS, IC, DWELL, GRID, walkTime, nextTrain, travelIdx, stopAtTravel, trainState,
-    fmtClock, fmtDur, dirLabel } = S;
+  const { IC, DWELL, walkTime, nextTrain, travelIdx, stopAtTravel, trainState, fmtClock, fmtDur, dirLabel } = S;
 
   const KEYS = '1234567890qwertyuiop';
-  const city = S.buildCity(1); // the city is fixed; only the run changes
+  // The city is fixed; only the run changes. ?city=grid brings back the original skip-list lattice.
+  const cityKind = new URLSearchParams(location.search).get('city') === 'grid' ? 'grid' : 'hub';
+  const city = cityKind === 'grid' ? S.buildCity(1) : S.buildHubCity(7);
+  const TIERS = city.tiers, TIER_IDS = city.tierIds;
+  const B = city.bounds, BW = B.maxX - B.minX, BH = B.maxY - B.minY;
 
   // ---------------------------------------------------------------------------
   // State
@@ -75,7 +78,7 @@
       pfCache.set(s, list);
     }
     const b = icStopIndex(s);
-    return b >= 0 ? [{ kind: 'ic', stop: b, depth: IC.depth }, ...list] : list;
+    return b >= 0 ? [{ kind: 'ic', stop: b, depth: city.icDepth }, ...list] : list;
   }
 
   function samePf(a, b) {
@@ -90,7 +93,8 @@
   function pfDir(p) {
     if (p.kind === 'ic') return 'out of the city';
     const term = stopAtTravel(p.line, p.dir, p.line.stops.length - 1);
-    return dirLabel(p.line, p.dir) + ' to ' + term.name;
+    const d = dirLabel(p.line, p.dir);
+    return (d ? d + ' ' : '') + 'to ' + term.name;
   }
 
   // ---------------------------------------------------------------------------
@@ -230,7 +234,7 @@
   const staticLayer = document.createElement('canvas');
   let staticKey = '';
   const view = { u: 10, ox: 0, oy: 0, w: 0, h: 0, dpr: 1 };
-  const cam = { z: 1, cx: GRID / 2, cy: GRID / 2, follow: false };
+  const cam = { z: 1, cx: B.minX + BW / 2, cy: B.minY + BH / 2, follow: false };
   let fitU = 10;
   let hover = null;    // station under the mouse
   let pinned = null;   // station tapped on a touch screen
@@ -244,7 +248,7 @@
     canvas.width = Math.max(1, Math.round(r.width * dpr)); canvas.height = Math.max(1, Math.round(r.height * dpr));
     staticLayer.width = canvas.width; staticLayer.height = canvas.height;
     const pad = r.width < 500 ? 12 : 34;
-    fitU = Math.max(2, Math.min((r.width - 2 * pad) / GRID, (r.height - 2 * pad) / GRID));
+    fitU = Math.max(1, Math.min((r.width - 2 * pad) / BW, (r.height - 2 * pad) / BH));
     view.w = r.width; view.h = r.height; view.dpr = dpr;
     staticKey = '';
     applyCam();
@@ -253,18 +257,19 @@
   function applyCam() {
     cam.z = Math.min(ZMAX, Math.max(1, cam.z));
     const u = fitU * cam.z;
-    const clampC = (c, half) => (half * 2 >= GRID + 4 ? GRID / 2 : Math.min(Math.max(c, half - 2), GRID - half + 2));
-    cam.cx = clampC(cam.cx, view.w / 2 / u);
-    cam.cy = clampC(cam.cy, view.h / 2 / u);
+    const m = Math.max(BW, BH) * 0.04;
+    const clampC = (c, half, lo, len) => (half * 2 >= len + 2 * m ? lo + len / 2 : Math.min(Math.max(c, lo + half - m), lo + len - half + m));
+    cam.cx = clampC(cam.cx, view.w / 2 / u, B.minX, BW);
+    cam.cy = clampC(cam.cy, view.h / 2 / u, B.minY, BH);
     view.u = u; view.ox = view.w / 2 - cam.cx * u; view.oy = view.h / 2 - cam.cy * u;
     $('b-follow').classList.toggle('on', cam.follow);
   }
 
   function resetCamera() {
     if (isNarrow()) {
-      cam.z = 2.6; cam.follow = true;
+      cam.z = cityKind === 'grid' ? 2.6 : 2.0; cam.follow = true;
       const g = playerGrid(); if (g) { cam.cx = g.x; cam.cy = g.y; }
-    } else { cam.z = 1; cam.follow = false; cam.cx = GRID / 2; cam.cy = GRID / 2; }
+    } else { cam.z = 1; cam.follow = false; cam.cx = B.minX + BW / 2; cam.cy = B.minY + BH / 2; }
     applyCam();
   }
 
@@ -281,16 +286,23 @@
   const Y = (y) => view.oy + y * view.u;
   const onScreen = (x, y, m) => x > -m && y > -m && x < view.w + m && y < view.h + m;
 
-  function corridorTiers(idx) { return idx % 27 === 0 ? 4 : idx % 9 === 0 ? 3 : 1; }
-  function lineOffset(line) {
-    const n = corridorTiers(line.idx);
-    const slot = n === 1 ? 0 : line.tier - 1; // corridors hold tiers 1..n contiguously
-    return (slot - (n - 1) / 2) * Math.min(6, Math.max(1.6, view.u * 0.2));
+  // Lines are polylines through their stops, pushed sideways into their lane so that
+  // lines sharing a corridor sit side by side.
+  const laneGap = () => Math.min(6, Math.max(1.6, view.u * (cityKind === 'grid' ? 0.2 : 0.42)));
+  function stopPt(line, k) {
+    const s = line.stops[k], n = line.normals[k], o = line.lane * laneGap();
+    return [X(s.x) + n[0] * o, Y(s.y) + n[1] * o];
   }
-  // Position of a point on a line, offset into its lane.
-  function lanePt(line, x, y) {
-    const o = lineOffset(line);
-    return line.orient === 'H' ? [X(x), Y(y) + o] : [X(x) + o, Y(y)];
+  // point at fraction f between line stops k and k+1 (line order)
+  function linePt(line, k, f) {
+    const a = stopPt(line, k);
+    if (!f || k >= line.stops.length - 1) return a;
+    const b = stopPt(line, k + 1);
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  }
+  function tracePath(c, line, k1, k2) {
+    const lo = Math.min(k1, k2), hi = Math.max(k1, k2);
+    for (let k = lo; k <= hi; k++) { const [x, y] = stopPt(line, k); if (k === lo) c.moveTo(x, y); else c.lineTo(x, y); }
   }
   const lineW = (t) => TIERS[t].width * Math.min(2.2, Math.max(1, view.u / 14));
 
@@ -300,56 +312,63 @@
     c.fillStyle = '#0b0e14'; c.fillRect(0, 0, view.w, view.h);
 
     // district grid
-    c.strokeStyle = '#141a24'; c.lineWidth = 1; c.beginPath();
-    for (let i = 0; i <= GRID; i += 9) { c.moveTo(X(i), Y(0)); c.lineTo(X(i), Y(GRID)); c.moveTo(X(0), Y(i)); c.lineTo(X(GRID), Y(i)); }
-    c.stroke();
+    if (cityKind === 'grid') {
+      const G = city.GRID;
+      c.strokeStyle = '#141a24'; c.lineWidth = 1; c.beginPath();
+      for (let i = 0; i <= G; i += 9) { c.moveTo(X(i), Y(0)); c.lineTo(X(i), Y(G)); c.moveTo(X(0), Y(i)); c.lineTo(X(G), Y(i)); }
+      c.stroke();
+    }
 
     // lines, lowest tier first, one path per tier
     for (const t of TIER_IDS) {
       c.strokeStyle = TIERS[t].color; c.lineWidth = lineW(t); c.globalAlpha = t === 1 ? 0.75 : 0.9;
       c.beginPath();
-      for (const line of city.lines) {
-        if (line.tier !== t) continue;
-        const a = line.stops[0], b = line.stops[line.stops.length - 1];
-        const [x1, y1] = lanePt(line, a.x, a.y), [x2, y2] = lanePt(line, b.x, b.y);
-        c.moveTo(x1, y1); c.lineTo(x2, y2);
-      }
+      c.lineJoin = 'round';
+      for (const line of city.lines) if (line.tier === t) tracePath(c, line, 0, line.stops.length - 1);
       c.stroke();
     }
     c.globalAlpha = 1;
 
     // stations, batched by kind and culled to the screen
-    const u = view.u;
-    const r2 = Math.max(2, Math.min(5, u * 0.22));
-    const r3 = Math.max(3.5, Math.min(9, u * 0.42));
-    const r4 = Math.max(5, Math.min(13, u * 0.62));
-    const d1 = [], d2 = [], d3 = [], d4 = [];
+    const u = view.u, grid = cityKind === 'grid';
+    const r2 = Math.max(2, Math.min(5, u * (grid ? 0.22 : 0.3)));
+    const r3 = Math.max(3.5, Math.min(9, u * (grid ? 0.42 : 0.6)));
+    const r4 = Math.max(5, Math.min(13, u * (grid ? 0.62 : 0.85)));
+    const services = (s) => new Set(s.lines.map((e) => e.line.group || e.line.id)).size;
+    const minor = [], xfer = [], hubs = [], majors = [];
     for (const s of city.stations) {
       const x = X(s.x), y = Y(s.y);
       if (!onScreen(x, y, 20)) continue;
-      if (s.depth === 1) { if (u >= 10 || (s.x % 3 === 0 && s.y % 3 === 0)) d1.push(x, y); }
-      else if (s.depth === 2) d2.push(x, y);
-      else if (s.depth === 3) d3.push(x, y);
-      else d4.push(x, y);
+      if (s.major) majors.push(x, y, s.depth);
+      else if (s.hub) hubs.push(x, y, s.depth);
+      else if (services(s) >= 2) xfer.push(x, y, s.depth);
+      else if (!grid || u >= 10) minor.push(x, y, s.depth);
     }
-    c.fillStyle = '#6a7484';
-    const q = u >= 10 ? 1.4 : 1;
-    for (let i = 0; i < d1.length; i += 2) c.fillRect(d1[i] - q, d1[i + 1] - q, 2 * q, 2 * q);
-    c.beginPath();
-    for (let i = 0; i < d2.length; i += 2) c.rect(d2[i] - r2, d2[i + 1] - r2, 2 * r2, 2 * r2);
-    c.fillStyle = '#0b0e14'; c.fill(); c.strokeStyle = TIERS[2].color; c.lineWidth = 1.2; c.stroke();
-    const rings = (pts, r) => { c.beginPath(); for (let i = 0; i < pts.length; i += 2) { c.moveTo(pts[i] + r, pts[i + 1]); c.arc(pts[i], pts[i + 1], r, 0, Math.PI * 2); } };
-    rings(d3, r3); c.fill(); c.strokeStyle = TIERS[3].color; c.lineWidth = 1.8; c.stroke();
-    rings(d4, r4); c.fill(); c.strokeStyle = TIERS[4].color; c.lineWidth = 2.5; c.stroke();
-    rings(d4, r4 * 0.45); c.fillStyle = TIERS[4].color; c.fill();
+    const q = grid ? (u >= 10 ? 1.4 : 1) : Math.max(1.4, Math.min(3, u * 0.22));
+    for (let i = 0; i < minor.length; i += 3) {
+      c.fillStyle = grid ? '#6a7484' : TIERS[minor[i + 2]].color;
+      c.beginPath(); c.arc(minor[i], minor[i + 1], q, 0, Math.PI * 2); c.fill();
+    }
+    for (let i = 0; i < xfer.length; i += 3) {
+      const r = grid && xfer[i + 2] === 1 ? 1 : r2;
+      c.fillStyle = '#0b0e14'; c.fillRect(xfer[i] - r, xfer[i + 1] - r, 2 * r, 2 * r);
+      c.strokeStyle = TIERS[xfer[i + 2]].color; c.lineWidth = 1.2; c.strokeRect(xfer[i] - r, xfer[i + 1] - r, 2 * r, 2 * r);
+    }
+    const ring = (x, y, r, color, w, dot) => {
+      c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fillStyle = '#0b0e14'; c.fill();
+      c.strokeStyle = color; c.lineWidth = w; c.stroke();
+      if (dot) { c.beginPath(); c.arc(x, y, r * 0.45, 0, Math.PI * 2); c.fillStyle = color; c.fill(); }
+    };
+    for (let i = 0; i < hubs.length; i += 3) ring(hubs[i], hubs[i + 1], r3, TIERS[hubs[i + 2]].color, 1.8, false);
+    for (let i = 0; i < majors.length; i += 3) ring(majors[i], majors[i + 1], r4, TIERS[majors[i + 2]].color, 2.5, true);
 
-    // hub names: grand hubs always, other hubs when zoomed in
+    // hub names: major hubs always, other hubs when zoomed in
     c.font = '600 10.5px system-ui, sans-serif'; c.textAlign = 'left'; c.textBaseline = 'top';
     for (const s of city.stations) {
-      if (s.depth < 3 || (s.depth === 3 && u < 16)) continue;
+      if (!s.hub || (!s.major && u < (grid ? 16 : 9))) continue;
       const x = X(s.x), y = Y(s.y);
-      if (!onScreen(x, y, 150)) continue;
-      label(c, s.name, x + (s.depth === 4 ? r4 : r3) + 3, y + 4, s.depth === 4 ? '#ffb98a' : '#c9b8ff');
+      if (!onScreen(x, y, -4)) continue; // never pin an off-screen hub's name to the edge
+      label(c, s.name, x + (s.major ? r4 : r3) + 3, y + 4, s.major ? '#ffd2b0' : '#c9d2de');
     }
   }
 
@@ -357,7 +376,8 @@
   function drawAxisLabels(c) {
     c.font = '10px ui-monospace, Menlo, monospace'; c.textBaseline = 'middle'; c.textAlign = 'left';
     const step = view.u >= 16 ? 3 : 9;
-    for (let y = 0; y <= GRID; y += step) {
+    if (!city.streets) return;
+    for (let y = 0; y <= city.GRID; y += step) {
       const sy = Y(y); if (sy < 22 || sy > view.h - 6) continue;
       const txt = city.streets[y], w = c.measureText(txt).width;
       const x = Math.max(4, X(0) - w - 10);
@@ -366,7 +386,7 @@
       c.fillStyle = '#7d8696'; c.fillText(txt, x, sy);
     }
     c.textAlign = 'center';
-    for (let x = 0; x <= GRID; x += step) {
+    for (let x = 0; x <= city.GRID; x += step) {
       const sx = X(x); if (sx < 30 || sx > view.w - 20) continue;
       const txt = city.avenues[x], w = c.measureText(txt).width;
       const y = Math.max(10, Y(0) - 12);
@@ -391,14 +411,18 @@
       const ts = trainState(line, dir, j, now);
       const a = stopAtTravel(line, dir, ts.i);
       const b = ts.i < line.stops.length - 1 ? stopAtTravel(line, dir, ts.i + 1) : a;
-      return { x: a.x + (b.x - a.x) * ts.frac, y: a.y + (b.y - a.y) * ts.frac, line };
+      // same position in line order, for drawing in the line's lane
+      const n = line.stops.length;
+      const k = dir === 0 ? ts.i : (ts.i < n - 1 ? n - 2 - ts.i : 0);
+      const f = dir === 0 ? ts.frac : (ts.i < n - 1 ? 1 - ts.frac : 0);
+      return { x: a.x + (b.x - a.x) * ts.frac, y: a.y + (b.y - a.y) * ts.frac, line, k, f };
     }
     return { x: P.station.x, y: P.station.y };
   }
   function playerPoint() {
     const g = playerGrid();
     if (!g) return null;
-    return g.line ? lanePt(g.line, g.x, g.y) : [X(g.x), Y(g.y)];
+    return g.line ? linePt(g.line, g.k, g.f) : [X(g.x), Y(g.y)];
   }
 
   function render() {
@@ -418,12 +442,12 @@
       : (P.mode === 'station' && P.platform && P.platform.kind === 'line') ? P.platform.line
         : (P.mode === 'walking' && P.target.kind === 'line') ? P.target.line : null;
     if (hl) {
-      const a = hl.stops[0], b = hl.stops[hl.stops.length - 1];
-      const [x1, y1] = lanePt(hl, a.x, a.y), [x2, y2] = lanePt(hl, b.x, b.y);
+      const n = hl.stops.length - 1;
+      ctx.lineJoin = 'round';
       ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = 0.35; ctx.lineWidth = lineW(hl.tier) + 4;
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.beginPath(); tracePath(ctx, hl, 0, n); ctx.stroke(); ctx.globalAlpha = 1;
       ctx.strokeStyle = TIERS[hl.tier].color; ctx.lineWidth = lineW(hl.tier) + 1;
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.beginPath(); tracePath(ctx, hl, 0, n); ctx.stroke();
     }
 
     // optimal route (after the run)
@@ -511,21 +535,18 @@
     ctx.lineWidth = 5; ctx.globalAlpha = 0.5; ctx.lineCap = 'round';
     for (const L of legs) {
       ctx.strokeStyle = TIERS[L.line.tier].color;
-      ctx.beginPath(); ctx.moveTo(...lanePt(L.line, L.from.x, L.from.y)); ctx.lineTo(...lanePt(L.line, L.to.x, L.to.y)); ctx.stroke();
+      ctx.beginPath(); tracePath(ctx, L.line, L.line.stops.indexOf(L.from), L.line.stops.indexOf(L.to)); ctx.stroke();
     }
     ctx.globalAlpha = 1; ctx.lineCap = 'butt';
   }
 
   function stationNear(mx, my, radius) {
-    const gx = Math.round((mx - view.ox) / view.u), gy = Math.round((my - view.oy) / view.u);
-    let best = null, bd = Infinity;
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      const s = city.byKey.get((gx + dx) + ',' + (gy + dy));
-      if (!s) continue;
+    let best = null, bd = radius;
+    for (const s of city.stations) {
       const d = Math.hypot(X(s.x) - mx, Y(s.y) - my);
-      if (d < bd) { bd = d; best = s; }
+      if (d <= bd) { bd = d; best = s; }
     }
-    return bd <= radius ? best : null;
+    return best;
   }
 
   function showTip(s, mx, my) {
@@ -636,7 +657,8 @@
     if (P.mode === 'train') {
       const { line, dir, j } = P.train;
       const ts = trainState(line, dir, j, now);
-      big = `${chip(line.tier)} ${TIERS[line.tier].name} · ${line.name} <span class="dir">${dirLabel(line, dir)}bound</span>`;
+      const dl = dirLabel(line, dir);
+      big = `${chip(line.tier)} ${TIERS[line.tier].name} · ${line.name} <span class="dir">${dl ? dl + 'bound' : 'to ' + stopAtTravel(line, dir, line.stops.length - 1).name}</span>`;
       if (ts.doorsOpen) {
         const s = stopAtTravel(line, dir, ts.i);
         sub = `Doors open at <b>${s.name}</b>. Closing in ${fmtDur(ts.doorsLeft)}. Tap a platform to get off, or stay on.`;
@@ -656,14 +678,14 @@
       big = P.station.name;
       if (P.platform) {
         sub = P.platform.kind === 'ic'
-          ? `On the Intercity platform (depth 5). Departs ${fmtClock(run.ic.D[P.platform.stop])}.`
+          ? `On the Intercity platform (depth ${city.icDepth}). Departs ${fmtClock(run.ic.D[P.platform.stop])}.`
           : `On the ${pfName(P.platform)} platform, ${pfDir(P.platform)}. You'll board the next train.`;
       } else sub = depthName(P.depth) + '.';
     }
     setHTML($('status'), `<div class="big">${big}</div><div class="sub">${sub}</div>${bar}${P.msg ? `<div class="msg">${P.msg}</div>` : ''}`);
   }
 
-  function depthName(d) { return d === 0 ? 'street level' : d === 5 ? 'Intercity level' : TIERS[d].name + ' level'; }
+  function depthName(d) { return d === 0 ? 'street level' : d === city.icDepth ? 'Intercity level' : TIERS[d].name + ' level'; }
 
   function renderStrip() {
     if (P.mode !== 'train') { setHTML($('strip'), ''); return; }
@@ -796,14 +818,15 @@
       <p>It's late, and you're somewhere in a city whose subway is a <b>skip list</b>. You need to catch the <b style="color:var(--gold)">Intercity</b>
       out. It calls at several stations in the city, and leaves each one on time whether or not you're there.</p>
       <ul>
-        <li><b>Four tiers.</b> ${chip(1)} Local stops everywhere. ${chip(2)} Express stops every 3rd. ${chip(3)} Rapid every 9th. ${chip(4)} Meridian every 27th.
-          Higher tiers are faster and run less often, and they're deeper, so getting to them takes longer.</li>
+        <li><b>${TIER_IDS.length} tiers</b>, each with its own character, deeper as they get faster:<br>
+          ${TIER_IDS.map((t) => `${chip(t)} <b>${TIERS[t].name}</b>: ${TIERS[t].desc}`).join('<br>')}<br>
+          Transfers only happen at hubs (the rings). Lines that cross anywhere else don't connect.</li>
         <li><b>Countdowns are hidden until the doors open.</b> On a moving train you only get the in-car map. At a station you can see every platform's board,
           with how long the walk is. Trains you can't reach in time are struck through.</li>
         <li><b>Tap a board row</b> while the doors are open to step off and walk to that platform. If you do nothing, you stay on.</li>
         <li>Missing a connection only costs time. You lose only if the Intercity leaves its last stop without you.</li>
       </ul>
-      <p class="hint">Rough strategy: climb to the highest tier that doesn't overshoot, then step back down. Stay calm. The next door will tell you more.</p>
+      <p class="hint">There's usually more than one way across town. Fast lines come rarely and slow ones come often, so read the boards at a hub before you commit. Stay calm. The next door will tell you more.</p>
       <p class="hint touch-only">Map: drag to pan, pinch to zoom, tap a station to inspect it. ▸▸ fast-forwards until something happens.</p>
       ${settingsRow(seed)}
       <button class="btn" id="o-start">Start run</button>
@@ -897,8 +920,8 @@
   // Legend + loop
   // ---------------------------------------------------------------------------
   $('legend').innerHTML = TIER_IDS.map((t) =>
-    `<div class="row"><span class="sw" style="background:${TIERS[t].color}"></span>${TIERS[t].name} · stops every ${TIERS[t].stopEvery} · every ${TIERS[t].headway / 60} min · depth ${t}</div>`
-  ).join('') + `<div class="row"><span class="sw" style="background:${IC.color}"></span>Intercity · depth 5</div>`;
+    `<div class="row"><span class="sw" style="background:${TIERS[t].color}"></span>${TIERS[t].name} · ${TIERS[t].desc} · depth ${t}</div>`
+  ).join('') + `<div class="row"><span class="sw" style="background:${IC.color}"></span>Intercity · depth ${city.icDepth}</div>`;
 
   let lastFrame = performance.now(), lastPanel = 0;
   function frame(ts) {

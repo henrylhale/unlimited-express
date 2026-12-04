@@ -44,3 +44,29 @@ for (let seed = 1; seed <= 30; seed++) {
 console.table(rows);
 console.log(`30 runs generated in ${Date.now() - t} ms`);
 console.log('ok');
+
+// ---------------------------------------------------------------------------
+// Hub-graph city
+// ---------------------------------------------------------------------------
+const { buildHubCity } = require('../src/hubcity.js');
+const hub = buildHubCity(7), hub2 = buildHubCity(7);
+assert.deepStrictEqual(hub.stations.map((s) => s.name), hub2.stations.map((s) => s.name), 'hub city is deterministic');
+const transferNonHub = hub.stations.filter((s) => !s.hub && new Set(s.lines.map((e) => e.line.group || e.line.id)).size > 1);
+assert.strictEqual(transferNonHub.length, 0, 'transfers only happen at hubs');
+for (const line of hub.lines) {
+  for (let dir = 0; dir < 2; dir++) {
+    const o = line.offs[dir];
+    for (let i = 1; i < o.length; i++) assert(o[i] > o[i - 1], 'timetable is increasing');
+    const nt = S.nextTrain(line, dir, 1, 83000);
+    const ts = S.trainState(line, dir, nt.j, nt.arr + 1);
+    assert(ts.doorsOpen && ts.i === 1, 'trainState agrees with nextTrain on uneven lines');
+  }
+}
+let hubOk = 0;
+for (let seed = 1; seed <= 20; seed++) {
+  const run = S.makeRun(hub, seed, 'normal');
+  if (run.opt.some((o, b) => o.t <= run.ic.D[b])) hubOk++;
+}
+assert.strictEqual(hubOk, 20, 'every hub-city run has a reachable intercity stop');
+console.log(`hub city: ${hub.stations.length} stations, ${hub.lines.length} lines, ${hub.stations.filter((s) => s.hub).length} hubs (${hub.stations.filter((s) => s.major).length} major)`);
+console.log('hub ok');

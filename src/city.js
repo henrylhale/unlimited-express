@@ -20,6 +20,11 @@
     3: { tier: 3, name: 'Rapid',    short: 'R', lineEvery: 9,  stopEvery: 9,  pace: 5.5, headway: 180, color: '#a083ff', width: 2.3 },
     4: { tier: 4, name: 'Meridian', short: 'M', lineEvery: 27, stopEvery: 27, pace: 3.2, headway: 240, color: '#ff8a3d', width: 3.0 },
   };
+  for (const t of [1, 2, 3, 4]) {
+    const T = TIERS[t];
+    T.depth = t;
+    T.desc = `stops every ${T.stopEvery} · every ${T.headway / 60} min`;
+  }
   const TIER_IDS = [1, 2, 3, 4];
 
   // The intercity: the top tier, deepest of all, on its own tunnel.
@@ -114,13 +119,16 @@
           for (let p = 0; p <= GRID; p += T.stopEvery) {
             stops.push(orient === 'H' ? station(p, i) : station(i, p));
           }
-          const hop = T.stopEvery * T.pace;
+          // lanes: a corridor holds tiers 1..n side by side
+          const n = i % 27 === 0 ? 4 : i % 9 === 0 ? 3 : 1;
+          const slot = n === 1 ? 0 : t - 1;
           const line = {
             id: lines.length, tier: t, orient, idx: i, stops,
-            hop, cycle: hop + DWELL, headway: T.headway,
+            headway: T.headway, pace: T.pace, lane: (slot - (n - 1) / 2) * (orient === 'H' ? 1 : -1),
             phase: [rng() * T.headway, rng() * T.headway],
             name: orient === 'H' ? streets[i] + ' St' : avenues[i] + ' Av',
           };
+          finalizeLine(line);
           lines.push(line);
           stops.forEach((s, k) => {
             s.lines.push({ line, k });
@@ -138,48 +146,85 @@
       if (s.depth >= 3) {
         let n;
         do { n = newName() + ' ' + pick(rng, s.depth >= 4 ? HUB4 : HUB3); } while (used.has(n));
-        used.add(n); s.name = n; s.hub = true;
+        used.add(n); s.name = n; s.hub = true; s.major = s.depth >= 4;
       } else {
         s.name = streets[s.y] + ' St & ' + avenues[s.x];
       }
     }
 
-    return { seed, stations, byKey, lines, streets, avenues, GRID };
+    return {
+      kind: 'grid', seed, stations, byKey, lines, streets, avenues, GRID,
+      tiers: TIERS, tierIds: TIER_IDS, icDepth: IC.depth,
+      bounds: { minX: 0, minY: 0, maxX: GRID, maxY: GRID },
+      // run generation: IC stops are drawn from these, starts from non-hubs far away
+      icCandidates: stations.filter((s) => s.depth >= 3),
+    };
   }
 
   // ---------------------------------------------------------------------------
-  // Schedules. Trains on (line, dir) leave the first stop at phase + j*headway for
-  // every integer j, and take `cycle` per stop. dir 0 = increasing coordinate
-  // (East / South), dir 1 = decreasing (West / North). `i` is a travel-order index.
+  // Line timetable + geometry. Each segment takes dist * pace seconds, each stop DWELL.
+  // offs[dir][i] = arrival offset at travel index i from the train's first arrival.
+  // normals[k] = unit offset direction at stop k (for drawing parallel lanes).
+  // ---------------------------------------------------------------------------
+  function finalizeLine(line) {
+    const st = line.stops, n = st.length;
+    const seg = [];
+    for (let k = 0; k < n - 1; k++) seg.push(Math.hypot(st[k + 1].x - st[k].x, st[k + 1].y - st[k].y) * line.pace + (line.accel || 0));
+    const fwd = [0];
+    for (let k = 0; k < n - 1; k++) fwd.push(fwd[k] + DWELL + seg[k]);
+    const back = [0];
+    for (let i = 0; i < n - 1; i++) back.push(back[i] + DWELL + seg[n - 2 - i]);
+    line.seg = seg;
+    line.offs = [fwd, back];
+    line.length = seg.reduce((a, b) => a + b, 0);
+    const nrm = [];
+    for (let k = 0; k < n; k++) {
+      let nx = 0, ny = 0;
+      for (const [a, b] of [[k - 1, k], [k, k + 1]]) {
+        if (a < 0 || b >= n) continue;
+        const dx = st[b].x - st[a].x, dy = st[b].y - st[a].y, L = Math.hypot(dx, dy) || 1;
+        nx += -dy / L; ny += dx / L;
+      }
+      const L = Math.hypot(nx, ny) || 1;
+      nrm.push([nx / L, ny / L]);
+    }
+    line.normals = nrm;
+    if (line.lane == null) line.lane = 0;
+    return line;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Schedules. Trains on (line, dir) arrive at their first stop at phase + j*headway for
+  // every integer j, then follow line.offs[dir]. dir 0 = the order of line.stops, dir 1 =
+  // reversed. `i` is a travel-order index.
   // ---------------------------------------------------------------------------
   function travelIdx(line, dir, k) { return dir === 0 ? k : line.stops.length - 1 - k; }
   function stopAtTravel(line, dir, i) { return line.stops[dir === 0 ? i : line.stops.length - 1 - i]; }
-  function trainArr(line, dir, j, i) { return line.phase[dir] + j * line.headway + i * line.cycle; }
+  function trainArr(line, dir, j, i) { return line.phase[dir] + j * line.headway + line.offs[dir][i]; }
 
   // Earliest train whose departure from travel index i is at or after time t.
   function nextTrain(line, dir, i, t) {
-    const base = line.phase[dir] + i * line.cycle;
+    const base = line.phase[dir] + line.offs[dir][i];
     const j = Math.ceil((t - DWELL - base) / line.headway);
     const arr = base + j * line.headway;
     return { j, arr, dep: arr + DWELL };
   }
 
-  // Where a specific train is at time t.
+  // Where a specific train is at time t. frac is progress along the segment i -> i+1.
   function trainState(line, dir, j, t) {
-    const n = line.stops.length;
+    const o = line.offs[dir], n = o.length;
     const rel = t - (line.phase[dir] + j * line.headway);
-    let i = Math.floor(rel / line.cycle);
-    if (i >= n - 1) {
-      i = n - 1;
-      const w = rel - i * line.cycle;
-      return { i, doorsOpen: w < DWELL, ended: w >= DWELL, doorsLeft: DWELL - w, frac: 0 };
-    }
-    const w = rel - i * line.cycle;
+    let lo = 0, hi = n - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (o[mid] <= rel) lo = mid; else hi = mid - 1; }
+    const i = lo, w = rel - o[i];
+    if (i === n - 1) return { i, doorsOpen: w < DWELL, ended: w >= DWELL, doorsLeft: DWELL - w, frac: 0 };
     if (w < DWELL) return { i, doorsOpen: true, doorsLeft: DWELL - w, frac: 0 };
-    return { i, doorsOpen: false, frac: (w - DWELL) / line.hop };
+    const segT = o[i + 1] - o[i] - DWELL;
+    return { i, doorsOpen: false, frac: Math.min(1, (w - DWELL) / segT) };
   }
 
   function dirLabel(line, dir) {
+    if (!line.orient) return '';
     if (line.orient === 'H') return dir === 0 ? 'East' : 'West';
     return dir === 0 ? 'South' : 'North';
   }
@@ -282,9 +327,9 @@
 
   function makeRun(city, seed, difficulty) {
     const rng = mulberry32((seed >>> 0) * 2654435761 + 7);
-    const hubs = city.stations.filter((s) => s.depth >= 3);
+    const hubs = city.icCandidates;
     const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-    const manh = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+    const B = city.bounds, span = Math.max(B.maxX - B.minX, B.maxY - B.minY);
 
     // Intercity route: 3-4 hubs in order along a random heading.
     let stops = null, heading = null;
@@ -299,17 +344,19 @@
         cand.push(sorted[lo + Math.floor(rng() * (hi - lo))]);
       }
       let ok = true;
-      for (let b = 1; b < m; b++) if (dist(cand[b - 1], cand[b]) < 14) ok = false;
+      for (let b = 1; b < m; b++) if (dist(cand[b - 1], cand[b]) < span * 0.26) ok = false;
       if (ok) { stops = cand; heading = { dx, dy }; }
     }
 
     // Start: a minor station well away from every intercity stop.
-    const far = city.stations.filter((s) => s.depth <= 2 && stops.every((h) => manh(s, h) >= 26));
-    const start = far.length ? pick(rng, far) : pick(rng, city.stations.filter((s) => s.depth <= 2));
+    const minor = city.stations.filter((s) => !s.hub);
+    let far = [];
+    for (let f = 0.36; f > 0.05 && far.length < 5; f -= 0.04) far = minor.filter((s) => stops.every((h) => dist(s, h) >= span * f));
+    const start = far.length ? pick(rng, far) : pick(rng, minor);
 
     const t0 = 23 * 3600 + 4 * 60 + Math.floor(rng() * 120);
     const r = route(city, start, 0, t0);
-    const opt = stops.map((s) => earliestOnPlatform(city, r, s, IC.depth));
+    const opt = stops.map((s) => earliestOnPlatform(city, r, s, city.icDepth));
 
     // Intercity timetable: offsets between stops come from its own tunnel.
     const off = [0];
@@ -320,19 +367,20 @@
     const D = off.map((o) => T + o);
 
     const first = stops[0], last = stops[stops.length - 1];
-    const entry = { x: first.x - heading.dx * IC.lead, y: first.y - heading.dy * IC.lead };
-    const exit = { x: last.x + heading.dx * IC.lead, y: last.y + heading.dy * IC.lead };
+    const lead = span * 0.22;
+    const entry = { x: first.x - heading.dx * lead, y: first.y - heading.dy * lead };
+    const exit = { x: last.x + heading.dx * lead, y: last.y + heading.dy * lead };
 
-    return { seed, difficulty, start, t0, route: r, opt, ic: { stops, D, entry, exit } };
+    return { seed, difficulty, start, t0, route: r, opt, ic: { stops, D, entry, exit, lead } };
   }
 
   // Intercity position at time t, as a point (may be off-grid while approaching/leaving).
   function icPosition(run, t) {
     const { stops, D, entry, exit } = run.ic;
-    const pts = [entry, ...stops, exit];
+    const lead = run.ic.lead;
     // times: arrival at stop b = D[b] - dwell
     const firstArr = D[0] - IC.dwell;
-    const tEntry = firstArr - IC.lead * IC.pace;
+    const tEntry = firstArr - lead * IC.pace;
     if (t <= tEntry) return { x: entry.x, y: entry.y, state: 'approaching', at: -1 };
     if (t < firstArr) {
       const f = (t - tEntry) / (firstArr - tEntry);
@@ -341,7 +389,7 @@
     for (let b = 0; b < stops.length; b++) {
       const arr = D[b] - IC.dwell;
       if (t >= arr && t <= D[b]) return { x: stops[b].x, y: stops[b].y, state: 'at', at: b };
-      const nextArr = b + 1 < stops.length ? D[b + 1] - IC.dwell : D[b] + IC.lead * IC.pace;
+      const nextArr = b + 1 < stops.length ? D[b + 1] - IC.dwell : D[b] + lead * IC.pace;
       if (t > D[b] && t < nextArr) {
         const to = b + 1 < stops.length ? stops[b + 1] : exit;
         return lerpPt(stops[b], to, (t - D[b]) / (nextArr - D[b]), b + 1 < stops.length ? 'between' : 'gone', b);
@@ -353,7 +401,7 @@
 
   const api = {
     GRID, DWELL, WALK_BASE, WALK_PER, TIERS, TIER_IDS, IC, DIFFICULTY,
-    mulberry32, ordinal, walkTime, fmtClock, fmtDur,
+    mulberry32, ordinal, walkTime, fmtClock, fmtDur, pick, nameMaker, finalizeLine, SYL_A, SYL_B, HUB3, HUB4,
     buildCity, travelIdx, stopAtTravel, trainArr, nextTrain, trainState, dirLabel,
     route, earliestOnPlatform, pathTo, makeRun, icPosition,
   };
